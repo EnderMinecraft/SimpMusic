@@ -105,6 +105,16 @@ jobs:
           path: mpv-natives
           key: mpv-natives-${{ hashFiles('composeApp/build.gradle.kts') }}
 
+      # Keep rust-cache BEFORE the packaging SDK cache so GitHub Actions' LIFO post-steps
+      # save desktopRust/target/packaging/* BEFORE rust-cache cleans non-dependency dirs in target/.
+      - name: Cache Rust dependencies
+        if: ${{ inputs.server_only != true }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktopRust
+          shared-key: windows-x64
+          cache-on-failure: true
+
       # What desktopRust/build.sh fetches once: the Windows SDK, Ubuntu's libraries, the JDKs and Conveyor.
       - name: Cache what the script fetches
         if: ${{ inputs.server_only != true }}
@@ -115,17 +125,8 @@ jobs:
             desktopRust/target/packaging/xwin
             desktopRust/target/packaging/jmods-*
             desktopRust/target/packaging/conveyor-*
-          key: desktop-rust-sdk-${{ hashFiles('desktopRust/build.sh', 'desktopRust/packaging/cross/ubuntu-22.04.txt') }}
-          restore-keys: desktop-rust-sdk-
-
-      # Avoids re-uploading multi-GB target/ archives on every commit.
-      - name: Cache Rust dependencies
-        if: ${{ inputs.server_only != true }}
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktopRust
-          shared-key: windows-x64
-          cache-on-failure: true
+          key: desktop-rust-sdk-v2-${{ hashFiles('desktopRust/build.sh', 'desktopRust/packaging/cross/ubuntu-22.04.txt') }}
+          restore-keys: desktop-rust-sdk-v2-
 
       - name: Build server only (fast check)
         if: ${{ inputs.server_only == true }}
@@ -141,6 +142,10 @@ jobs:
         run: |
           # Without it the script signs with a key made for this build, and Windows would not update what people have.
           [ -n "$CONVEYOR_SIGNING_KEY" ] || { echo "::error::CONVEYOR_SIGNING_KEY is not set"; exit 1; }
+          # Self-heal if a cached windows-sdk directory is incomplete or missing import libs.
+          if [ ! -f desktopRust/target/packaging/windows-sdk-10.0.26100-14.44.17.14/sdk/lib/um/x86_64/kernel32.lib ]; then
+            rm -rf desktopRust/target/packaging/windows-sdk-*
+          fi
           desktopRust/build.sh windows-x64
 
       - name: Upload Windows offline installer
